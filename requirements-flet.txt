@@ -1,0 +1,6 @@
+flet==0.28.3
+flet-desktop==0.28.3; sys_platform == "win32"
+aiohttp>=3.9,<4
+aiortc>=1.14,<2
+PyAutoGUI>=0.9.54,<1; sys_platform == "win32"
+Pillow>=10,<13

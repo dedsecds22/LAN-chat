@@ -1,0 +1,16 @@
+[project]
+name = "lan-chat-android"
+version = "0.1.0"
+description = "Native Android LAN Chat client"
+requires-python = ">=3.9"
+dependencies = ["lan-android", "flet==0.28.3"]
+
+[tool.flet]
+org = "hu.lanchat"
+product = "LAN Chat Android"
+
+[tool.flet.app]
+path = "src"
+
+[tool.flet.dev_packages]
+lan-android = "..\\.."

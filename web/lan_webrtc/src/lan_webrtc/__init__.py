@@ -1,0 +1,1 @@
+from lan_webrtc.lan_webrtc import LanWebrtc
