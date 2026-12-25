@@ -51,6 +51,8 @@ def validate(message):
             raise ProtocolError("Invalid port")
         if "reply" in message and type(message["reply"]) is not bool:
             raise ProtocolError("Invalid discovery reply flag")
+        if "fast_share" in message and type(message["fast_share"]) is not bool:
+            raise ProtocolError("Invalid fast transfer capability")
     elif kind == "chat":
         _identifier(message.get("peer_id"))
         _identifier(message.get("message_id"))
@@ -63,6 +65,18 @@ def validate(message):
         _text(message.get("sdp"), 60000, "SDP")
     elif kind == "rtc_reject":
         _identifier(message.get("peer_id"))
+    elif kind == "fast_offer":
+        _identifier(message.get("peer_id"))
+        _identifier(message.get("id"))
+        _text(message.get("name"), 255, "name")
+        if (type(message.get("folder")) is not bool
+                or type(message.get("size")) is not int
+                or not 0 <= message["size"] <= 1024**4
+                or type(message.get("entries")) is not int
+                or not 0 <= message["entries"] <= 100000
+                or (not message["folder"] and
+                    (message["entries"] != 1 or message["size"] > 10 * 1024**3))):
+            raise ProtocolError("Invalid fast transfer offer")
     else:
         raise ProtocolError("Unknown message type")
     return message

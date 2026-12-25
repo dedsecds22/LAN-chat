@@ -23,6 +23,7 @@ class Peer:
     host: str
     port: int
     seen: float
+    fast_share: bool = False
 
 
 class Discovery(asyncio.DatagramProtocol):
@@ -38,7 +39,7 @@ class Discovery(asyncio.DatagramProtocol):
             if msg["type"] != "hello" or msg["peer_id"] == self.node.peer_id:
                 return
             peer = Peer(msg["peer_id"], msg["name"], address[0],
-                        msg["port"], time.monotonic())
+                        msg["port"], time.monotonic(), msg.get("fast_share", False))
             self.node.peers[peer.peer_id] = peer
             self.node.on_peers_changed()
             if not msg.get("reply", False):
@@ -65,13 +66,14 @@ class LanNode:
         self.discovery_port = None
         self.connections = set()
         self.on_rtc_offer = None
+        self.on_fast_offer = None
 
     async def start(self, host="", port=CHAT_PORT, discovery=True,
                     discovery_port=DISCOVERY_PORT):
         encode({"version": VERSION, "type": "hello", "peer_id": self.peer_id,
                 "name": self.name, "port": port or 1})
         self.server = await asyncio.start_server(
-            self._receive, host, port, limit=MAX_MESSAGE_BYTES + 1
+            self._receive, host, port, limit=1024 * 1024 + 1
         )
         self.port = self.server.sockets[0].getsockname()[1]
         if discovery:
@@ -95,7 +97,7 @@ class LanNode:
 
     def discovery_message(self, reply=False):
         message = {"version": VERSION, "type": "hello", "peer_id": self.peer_id,
-                   "name": self.name, "port": self.port}
+                   "name": self.name, "port": self.port, "fast_share": True}
         if reply:
             message["reply"] = True
         return encode(message)
@@ -126,6 +128,15 @@ class LanNode:
         self.connections.add(writer)
         try:
             msg = await self._read(reader)
+            if msg["type"] == "fast_offer":
+                address = writer.get_extra_info("peername")
+                peer = self.peers.get(msg["peer_id"])
+                if self.on_fast_offer and peer and peer.host == address[0]:
+                    await self.on_fast_offer(reader, writer, msg, peer)
+                else:
+                    writer.write(b'{"type":"reject","error":"A partner nem elerheto"}\n')
+                    await asyncio.wait_for(writer.drain(), IO_TIMEOUT)
+                return
             if msg["type"] == "rtc_offer":
                 address = writer.get_extra_info("peername")
                 peer = self.peers.get(msg["peer_id"])

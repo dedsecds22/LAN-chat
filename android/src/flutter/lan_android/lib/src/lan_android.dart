@@ -238,7 +238,8 @@ class _LanAndroidControlState extends State<LanAndroidControl> {
       ])),
       if (chat?.easy.awaitingApproval == true)
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('Fájl: ${chat!.easy.incoming!['name']} (${chat.easy.incoming!['size']} bájt)'),
+          Text('Fájl: ${chat!.easy.incoming!['name']} (${chat.easy.incoming!['size']} bájt). '
+              'A partner nincs hitelesítve. Válassz mentési helyet.'),
           TextButton(onPressed: () => run(() => chat.easy.answer(true)), child: const Text('Elfogadás')),
           TextButton(onPressed: () => run(() => chat.easy.answer(false)), child: const Text('Elutasítás')),
         ]),

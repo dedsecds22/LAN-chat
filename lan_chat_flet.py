@@ -11,6 +11,7 @@ from datetime import datetime
 import flet as ft
 from aiortc.exceptions import InvalidStateError
 
+from lan_fastshare import FastShare
 from lan_network import LanNode
 from lan_protocol import MAX_NAME_LENGTH, MAX_TEXT_LENGTH, ProtocolError
 from web.desktop_webrtc import MultiWebRTCClient
@@ -49,6 +50,7 @@ async def main(page: ft.Page):
     bridge = None
     web_client = None
     room = None
+    fastshare = None
     server = EmbeddedBridge()
     server_lock = asyncio.Lock()
     closing = False
@@ -117,6 +119,18 @@ async def main(page: ft.Page):
     page.overlay.extend([easy_source, easy_destination])
     easy_source_channel = None
     easy_destination_offer = None
+    fast_file = ft.FilePicker()
+    fast_folder = ft.FilePicker()
+    fast_destination = ft.FilePicker()
+    page.overlay.extend([fast_file, fast_folder, fast_destination])
+    fast_selected_peer = None
+    fast_selected_offer = None
+    fast_info = ft.Text("Windows gyors átvitel: titkosítatlan, csak megbízható LAN-on.",
+                        data="fast-info")
+    fast_send_file = ft.ElevatedButton("Gyors fájlküldés", disabled=True, data="fast-file")
+    fast_send_folder = ft.ElevatedButton("Mappa küldése", disabled=True, data="fast-folder")
+    fast_accept = ft.ElevatedButton("Gyors átvitel elfogadása", visible=False, data="fast-accept")
+    fast_reject = ft.TextButton("Gyors átvitel elutasítása", visible=False, data="fast-reject")
 
     def show_message(peer_key, sender, text, suffix=""):
         line = ft.Text(f"{datetime.now():%H:%M:%S}  {sender}: {text}{suffix}", selectable=True)
@@ -229,6 +243,25 @@ async def main(page: ft.Page):
         easy_open = bool(web_client and web_client.channel and web_client.channel.readyState == "open")
         easy_send.disabled = not (easy_open and remote_selected and not share.incoming and not share.outgoing)
         easy_accept.visible = easy_reject.visible = bool(share and share.incoming and not share.file)
+        fast_send_file.disabled = fast_send_folder.disabled = not (
+            fastshare and not fastshare.outgoing and selected in node.peers
+            and node.peers[selected].fast_share
+        )
+        fast_accept.visible = fast_reject.visible = bool(
+            fastshare and fastshare.incoming and fastshare.decision
+            and not fastshare.decision.done()
+        )
+        if fast_accept.visible:
+            offer = fastshare.incoming
+            kind = "mappát" if offer["folder"] else "fájlt"
+            fast_info.value = (f"Gyors átvitel: {fastshare.incoming_peer} {kind} küldene: {offer['name']} "
+                               f"({offer['size']} bájt). A partner nem hitelesített; "
+                               "az átvitel nem titkosított.")
+        elif selected in node.peers and not node.peers[selected].fast_share:
+            fast_info.value = ("A partner nem támogatja a gyors átvitelt. "
+                               "Mindkét Windows-klienst frissíteni kell.")
+        else:
+            fast_info.value = "Windows gyors átvitel: titkosítatlan, csak megbízható LAN-on."
         if share and share.incoming and not share.file:
             offer = share.incoming
             easy_info.value = (f"EasyShare: {web_client.remote_name} fájlt küldene: "
@@ -285,7 +318,7 @@ async def main(page: ft.Page):
         page.update()
 
     async def connect(_):
-        nonlocal node, bridge, room
+        nonlocal node, bridge, room, fastshare
         name = (username.value or "").strip()
         if not name:
             status.value = "A felhasználónév nem lehet üres."
@@ -314,6 +347,8 @@ async def main(page: ft.Page):
             return
         node = candidate
         room = candidate_room
+        fastshare = FastShare(node, refresh_peers, web_status)
+        node.on_fast_offer = fastshare.receive
         bridge = MultiWebRTCClient(name, refresh_peers, incoming_web, web_status)
         try:
             await bridge.start()
@@ -431,6 +466,8 @@ async def main(page: ft.Page):
             room.close()
         if bridge is not None:
             await bridge.close()
+        if fastshare is not None:
+            await fastshare.close()
         if node is not None:
             await node.close()
 
@@ -606,6 +643,80 @@ async def main(page: ft.Page):
         except (ValueError, OSError, ConnectionError, InvalidStateError) as exc:
             network_error(f"EasyShare-hiba: {exc}")
 
+    def selected_fast_peer():
+        if node is None or peers.value not in node.peers:
+            raise ValueError("Válassz elérhető Windows-partnert")
+        peer = node.peers[peers.value]
+        if not peer.fast_share:
+            raise ValueError("A partner nem támogatja a gyors átvitelt")
+        return peer
+
+    async def choose_fast_file(_):
+        nonlocal fast_selected_peer
+        try:
+            fast_selected_peer = selected_fast_peer().peer_id
+            fast_file.pick_files(allow_multiple=False)
+        except ValueError as exc:
+            network_error(f"Gyors átvitel: {exc}")
+
+    async def choose_fast_folder(_):
+        nonlocal fast_selected_peer
+        try:
+            fast_selected_peer = selected_fast_peer().peer_id
+            fast_folder.get_directory_path()
+        except ValueError as exc:
+            network_error(f"Gyors átvitel: {exc}")
+
+    async def send_fast_path(path):
+        nonlocal fast_selected_peer
+        try:
+            if not path:
+                return
+            peer = selected_fast_peer()
+            if peer.peer_id != fast_selected_peer:
+                raise ValueError("A kiválasztott partner megváltozott")
+            await fastshare.send(peer, path)
+        except (ValueError, OSError, ConnectionError, asyncio.TimeoutError) as exc:
+            network_error(f"Gyors átvitel sikertelen: {exc}")
+        finally:
+            fast_selected_peer = None
+
+    async def fast_file_result(event):
+        nonlocal fast_selected_peer
+        if event.files and not event.files[0].path:
+            fast_selected_peer = None
+            network_error("Gyors átvitel: a kiválasztott fájl nem érhető el.")
+            return
+        await send_fast_path(event.files[0].path if event.files else None)
+
+    async def fast_folder_result(event):
+        await send_fast_path(event.path)
+
+    async def accept_fast(_):
+        nonlocal fast_selected_offer
+        if fastshare and fastshare.incoming:
+            fast_selected_offer = fastshare.incoming["id"]
+            fast_destination.get_directory_path()
+
+    async def fast_destination_result(event):
+        nonlocal fast_selected_offer
+        try:
+            if (not fastshare or not fastshare.incoming
+                    or fastshare.incoming["id"] != fast_selected_offer):
+                raise ValueError("Az átviteli ajánlat már nem érvényes")
+            if event.path:
+                fastshare.answer(event.path)
+        except ValueError as exc:
+            network_error(f"Gyors átvitel: {exc}")
+        finally:
+            fast_selected_offer = None
+
+    async def reject_fast(_):
+        try:
+            fastshare.answer(None)
+        except ValueError as exc:
+            network_error(f"Gyors átvitel: {exc}")
+
     async def key_pressed(event):
         if tabs.selected_index == 0 and event.ctrl and event.key == "Enter" and not entry.disabled:
             await send(event)
@@ -641,6 +752,13 @@ async def main(page: ft.Page):
     easy_send.on_click = choose_easy
     easy_accept.on_click = accept_easy
     easy_reject.on_click = reject_easy
+    fast_file.on_result = fast_file_result
+    fast_folder.on_result = fast_folder_result
+    fast_destination.on_result = fast_destination_result
+    fast_send_file.on_click = choose_fast_file
+    fast_send_folder.on_click = choose_fast_folder
+    fast_accept.on_click = accept_fast
+    fast_reject.on_click = reject_fast
     login_row = ft.Row([username, connect_button], vertical_alignment=ft.CrossAxisAlignment.START,
                        data="login-row")
     chat_area = ft.Container(content=messages, expand=True, bgcolor="#F8FAFD",
@@ -689,6 +807,7 @@ async def main(page: ft.Page):
         heading("MEGOSZTÁS", "#188038"),
         ft.Text("EasyShare", size=20, weight=ft.FontWeight.BOLD, color="#202124"),
         easy_info, easy_buttons,
+        fast_info, ft.Row([fast_send_file, fast_send_folder, fast_accept, fast_reject], wrap=True),
         ft.Divider(color="#E8EAED"),
         heading("WINDOWS-MŰVELETEK", "#A50E0E"),
         ft.Text("Billentyűvezérlés", size=16, weight=ft.FontWeight.W_600),

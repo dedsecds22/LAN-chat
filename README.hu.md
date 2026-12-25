@@ -20,9 +20,19 @@ kísérleti natív Android-változattal. A program felülete jelenleg magyar nye
   Androidon automatikus keresés és kézi címmegadás is van.
 - Az EasyShare-fájlokat a fogadó egyesével hagyja jóvá. A küldéshez **nem**
   kell a kódot jóváhagyni, és a küldő nincs hitelesítve. Fogadási korlát:
-  Windows 10 GiB, böngésző 100 MiB, Android 50 MiB. Androidról 10 GiB-ig
-  küldhető fájl; a fájlválasztó előzetesen gyorsítótárazhatja azt.
-  Megszakított átvitel nem folytatható.
+  Windows és Android 10 GiB, böngésző 100 MiB. Az Android a rendszer
+  dokumentumválasztójával, folyamatosan olvas és ír, nem tárolja a teljes
+  fájlt a memóriában. Megszakított átvitel nem folytatható, Androidon
+  részleges dokumentum maradhat; meglévő dokumentum kiválasztása esetén a
+  rendszer jóváhagyása után az felülíródhat.
+- A frissített Windows-kliensek fájlokat és teljes mappákat közvetlen TCP-n,
+  WebRTC-kapcsolat nélkül is küldhetnek. Ez a gyors átvitel **nem titkosított
+  és nem hitelesített**, ezért csak megbízható LAN-on használd. A fogadó minden
+  ajánlatot jóváhagy és célmappát választ. Egy fájl legfeljebb 10 GiB lehet,
+  egy mappában összesen legfeljebb 100 000 bejegyzés és 1 TiB küldhető. Az
+  üres mappák megmaradnak; szimbolikus link és junction nem küldhető. Meglévő
+  fájlt vagy mappát nem ír felül. Hiba esetén részleges fájlok maradhatnak;
+  az átvitel nem folytatható.
 - Windows-billentyűk és képernyőképek kizárólag ellenőrzött kapcsolatban,
   a fogadó Windows-felhasználó külön engedélyével kérhetők. Az Android- és
   böngészős kliens saját képernyője és billentyűzete nem vezérelhető távolról.
@@ -42,9 +52,11 @@ a `web\requirements.txt` telepítése után használd a
 `python web\signaling.py --host 0.0.0.0 --static-dir <kicsomagolt-mappa>`
 parancsot.
 
-Az Android-klienst Samsung SM-T500 / Android 12 eszközön a Windows-klienssel
-teszteltük. Az Android–böngésző kapcsolat, a több egyidejű Android-partner és
-más készülékek még további ellenőrzést igényelnek.
+Az Android-klienst Windows-partnerrel Samsung SM-T500 / Android 12 és
+SM-A256B / Android 16 eszközökön teszteltük. Az utóbbin 50 MiB feletti
+fájlok átvitele mindkét irányban sikerült; a teljes 10 GiB-os átvitel még
+nincs tesztelve. Az Android–böngésző kapcsolat, a több egyidejű Android-partner
+és más készülékek még további ellenőrzést igényelnek.
 
 ## Gyors kezdés
 
@@ -59,6 +71,11 @@ más készülékek még további ellenőrzést igényelnek.
    megbízható csatornán hasonlítsátok össze, és mindkét oldalon hagyjátok jóvá.
    A fájlajánlatot kód nélkül is külön el kell fogadni. A közös szobához nem
    kell partnerenként jóváhagyni a kapcsolatot.
+5. Két frissített Windows-kliens között válaszd ki a felderített partnert,
+   majd a **Gyors fájlküldés** vagy **Mappa küldése** gombot. A fogadó
+   elfogadja az ajánlatot és célmappát választ. A művelet a TCP 1234 portot
+   használja, híd és ellenőrzőkód nélkül. Régebbi Windows-klienssel ez nem
+   működik; mindkét oldalt frissíteni kell.
 
 A Windows-kliensek UDP 1235-ön találják meg egymást, a hagyományos chat TCP
 1234-et használ. A közös szoba UDP 1238-on működik. A hídfelderítés UDP

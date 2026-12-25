@@ -1,23 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 
+import 'document_stream.dart';
 import 'peer_session.dart';
 
 class EasyShare extends ChangeNotifier {
-  static const int receiveLimit = 50 * 1024 * 1024;
+  static const int receiveLimit = 10 * 1024 * 1024 * 1024;
   static const int sendLimit = 10 * 1024 * 1024 * 1024;
   static const int chunkSize = 8192;
   static const int window = 32;
   final PeerSession peer;
   final void Function(String) status;
+  final DocumentStreams documents;
   Map<String, dynamic>? incoming;
   String? outgoing;
-  BytesBuilder? _buffer;
+  String? _destination;
+  bool _choosingDestination = false;
   int _bytes = 0;
   int _index = 0;
   int _sequence = 0;
@@ -25,18 +25,20 @@ class EasyShare extends ChangeNotifier {
   Completer<void>? _response;
   String? _remoteError;
   Timer? _timer;
+  DateTime? _lastProgress;
   bool _closed = false;
 
-  EasyShare(this.peer, this.status) {
+  EasyShare(this.peer, this.status, {DocumentStreams? documents})
+      : documents = documents ?? DocumentStreams() {
     peer.addListener(_peerChanged);
   }
 
   bool get busy => incoming != null || outgoing != null;
-  bool get awaitingApproval => incoming != null && _buffer == null;
+  bool get awaitingApproval => incoming != null && _destination == null && !_choosingDestination;
 
   void _peerChanged() {
     if (!peer.open && busy) {
-      _clearIncoming();
+      unawaited(_clearIncoming());
       if (_response != null && !_response!.isCompleted) _response!.complete();
       _remoteError = 'A kapcsolat megszakadt.';
       status('EasyShare: a kapcsolat megszakadt.');
@@ -46,20 +48,30 @@ class EasyShare extends ChangeNotifier {
 
   void _changed() { if (!_closed) notifyListeners(); }
 
+  void _progress(String direction, int bytes, int total) {
+    final now = DateTime.now();
+    if (_lastProgress == null || now.difference(_lastProgress!).inSeconds >= 1 || bytes == total) {
+      _lastProgress = now;
+      status('EasyShare $direction: $bytes/$total bájt');
+    }
+  }
+
   Future<void> chooseAndSend() async {
     if (!peer.open || busy) throw StateError('A fájlátvitel nem indítható.');
-    final chosen = await FilePicker.platform.pickFiles();
-    if (chosen == null) return;
-    final file = chosen.files.single;
-    if (file.path == null) throw StateError('A kiválasztott fájl nem olvasható.');
-    if (file.size > sendLimit) throw StateError('A küldési korlát 10 GiB.');
-    if (!peer.open || busy) throw StateError('A kapcsolat vagy az átviteli állapot megváltozott.');
+    final file = await documents.pickSource();
+    if (file == null) return;
+    if (file.size < 0 || file.size > sendLimit || _closed || !peer.open || busy) {
+      await documents.closeSource(file.id);
+      throw StateError(file.size < 0 || file.size > sendLimit
+          ? 'A küldési korlát 10 GiB.'
+          : 'A kapcsolat vagy az átviteli állapot megváltozott.');
+    }
     final id = 'easy-${DateTime.now().microsecondsSinceEpoch}-${++_sequence}';
     outgoing = id;
     _remoteError = null;
     _answers.clear();
+    _lastProgress = null;
     _changed();
-    RandomAccessFile? source;
     try {
       await peer.sendData({'type': 'easy_offer', 'id': id, 'name': file.name, 'size': file.size});
       status('EasyShare: várakozás a partnerre: ${file.name}');
@@ -69,13 +81,12 @@ class EasyShare extends ChangeNotifier {
         return;
       }
       if (answer['type'] != 'easy_accept') throw const FormatException('Váratlan válasz');
-      source = await File(file.path!).open();
       var offset = 0;
       var index = 0;
       while (offset < file.size) {
         for (var i = 0; i < window && offset < file.size; i++) {
           if (_remoteError != null) throw StateError(_remoteError!);
-          final bytes = await source.read(chunkSize);
+          final bytes = await documents.read(file.id, chunkSize);
           if (bytes.isEmpty || offset + bytes.length > file.size) throw StateError('A fájl mérete megváltozott.');
           await peer.sendData({'type': 'easy_chunk', 'id': id, 'index': index++, 'data': base64Encode(bytes)});
           offset += bytes.length;
@@ -83,7 +94,10 @@ class EasyShare extends ChangeNotifier {
         answer = await _wait();
         if (answer['type'] == 'easy_error') throw StateError('${answer['error']}');
         if (answer['type'] != 'easy_ack' || answer['index'] != index) throw const FormatException('Hibás fájl-visszaigazolás');
-        status('EasyShare küldés: $offset/${file.size} bájt');
+        _progress('küldés', offset, file.size);
+      }
+      if ((await documents.read(file.id, 1)).isNotEmpty) {
+        throw StateError('A fájl mérete megváltozott.');
       }
       await peer.sendData({'type': 'easy_end', 'id': id, 'index': index});
       answer = await _wait();
@@ -99,10 +113,13 @@ class EasyShare extends ChangeNotifier {
       }
       status('EasyShare-hiba: $error');
     } finally {
-      await source?.close();
-      _response = null;
-      outgoing = null;
-      _changed();
+      try {
+        await documents.closeSource(file.id);
+      } finally {
+        _response = null;
+        outgoing = null;
+        _changed();
+      }
     }
   }
 
@@ -128,12 +145,12 @@ class EasyShare extends ChangeNotifier {
       final filename = data['name'];
       final size = data['size'];
       if (filename is! String || filename.isEmpty || filename.length > 255 ||
-          filename.contains(RegExp(r'[/\\\x00-\x1f]')) || size is! int || size < 0 || size > sendLimit) {
+          filename.contains(RegExp(r'[/\\\x00-\x1f]')) || size is! int || size < 0) {
         throw const FormatException('Érvénytelen fájlajánlat');
       }
       if (size > receiveLimit || busy) {
         await peer.sendData({'type': 'easy_reject', 'id': id,
-          'error': size > receiveLimit ? 'Az Android fogadási korlát 50 MiB.' : 'A fogadó foglalt.'});
+          'error': size > receiveLimit ? 'Az Android fogadási korlát 10 GiB.' : 'A fogadó foglalt.'});
       } else {
         incoming = data;
         _armTimer();
@@ -145,57 +162,92 @@ class EasyShare extends ChangeNotifier {
       if (type == 'easy_error') _remoteError = '${data['error'] ?? 'A fogadás megszakadt'}';
       if (_response != null && !_response!.isCompleted) _response!.complete();
     } else if (incoming?['id'] == id && type == 'easy_error') {
-      _clearIncoming();
+      await _clearIncoming();
       status('EasyShare-hiba: ${data['error']}');
-    } else if (incoming?['id'] == id && _buffer != null && type == 'easy_chunk') {
+    } else if (incoming?['id'] == id && _destination != null && type == 'easy_chunk') {
       final raw = data['data'];
       if (data['index'] != _index || raw is! String || raw.length > 10924) throw const FormatException('Érvénytelen fájlrészlet');
       final bytes = base64Decode(raw);
       if (bytes.isEmpty || bytes.length > chunkSize || _bytes + bytes.length > (incoming!['size'] as int)) {
         throw const FormatException('Érvénytelen fájlrészlet');
       }
-      _buffer!.add(bytes);
+      final destination = _destination!;
+      try {
+        await documents.write(destination, bytes);
+      } catch (error) {
+        await _failIncoming(id, 'Írási hiba: $error');
+        return;
+      }
+      if (incoming?['id'] != id || _destination != destination) return;
       _bytes += bytes.length;
       _index++;
+      _progress('fogadás', _bytes, incoming!['size'] as int);
       _armTimer();
       if (_index % window == 0 || _bytes == incoming!['size']) {
         await peer.sendData({'type': 'easy_ack', 'id': id, 'index': _index});
       }
-    } else if (incoming?['id'] == id && _buffer != null && type == 'easy_end') {
+    } else if (incoming?['id'] == id && _destination != null && type == 'easy_end') {
       if (data['index'] != _index || _bytes != incoming!['size']) throw const FormatException('Hiányos fájl');
-      final bytes = _buffer!.takeBytes();
       final filename = incoming!['name'] as String;
       _timer?.cancel();
       try {
-        final saved = await FilePicker.platform.saveFile(fileName: filename, bytes: bytes);
-        if (saved == null) throw StateError('A mentést megszakítottad.');
+        final destination = _destination!;
+        await documents.closeDestination(destination);
+        if (incoming?['id'] != id || _destination != destination) return;
+        _destination = null;
         await peer.sendData({'type': 'easy_complete', 'id': id});
         status('EasyShare: fájl mentve: $filename');
       } catch (error) {
-        if (peer.open) await peer.sendData({'type': 'easy_error', 'id': id, 'error': '$error'});
-        status('EasyShare mentési hiba: $error');
+        await _failIncoming(id, 'Mentési hiba: $error');
       } finally {
-        _clearIncoming();
+        await _clearIncoming();
       }
     } else if (type == 'easy_error') {
       status('EasyShare-hiba: ${data['error']}');
     } else {
       throw const FormatException('Váratlan fájlátviteli üzenet');
     }
-    _changed();
+    if (type != 'easy_chunk' && type != 'easy_ack') _changed();
   }
 
   Future<void> answer(bool accept) async {
     final offer = incoming;
     if (!awaitingApproval || offer == null) throw StateError('Nincs függő fájlajánlat.');
     if (accept) {
-      _buffer = BytesBuilder(copy: false);
-      _bytes = _index = 0;
-      _armTimer();
+      _choosingDestination = true;
+      _changed();
+      String? destination;
+      try {
+        destination = await documents.pickDestination(offer['name'] as String);
+        if (_closed || incoming != offer || !peer.open) {
+          if (destination != null) {
+            await documents.closeDestination(destination);
+            status('EasyShare: a részleges célfájl megmaradhatott.');
+          }
+          return;
+        }
+        if (destination == null) {
+          await peer.sendData({'type': 'easy_reject', 'id': offer['id']});
+          await _clearIncoming();
+          status('EasyShare: a mentést megszakítottad.');
+          return;
+        }
+        _destination = destination;
+        _bytes = _index = 0;
+        _lastProgress = null;
+        _armTimer();
+        await peer.sendData({'type': 'easy_accept', 'id': offer['id']});
+      } catch (error) {
+        await _failIncoming(offer['id'] as String, 'Mentési hely nem nyitható meg: $error');
+        rethrow;
+      } finally {
+        _choosingDestination = false;
+        _changed();
+      }
     } else {
-      _clearIncoming();
+      await peer.sendData({'type': 'easy_reject', 'id': offer['id']});
+      await _clearIncoming();
     }
-    await peer.sendData({'type': accept ? 'easy_accept' : 'easy_reject', 'id': offer['id']});
     status(accept ? 'EasyShare: fájl fogadása...' : 'EasyShare: fájl elutasítva.');
     _changed();
   }
@@ -204,27 +256,50 @@ class EasyShare extends ChangeNotifier {
     _timer?.cancel();
     _timer = Timer(const Duration(seconds: 120), () async {
       final id = incoming?['id'];
-      _clearIncoming();
+      await _clearIncoming();
       try {
         if (id is String && peer.open) await peer.sendData({'type': 'easy_error', 'id': id, 'error': 'Időtúllépés'});
       } catch (error) {
         status('EasyShare: a hiba jelzése sikertelen: $error');
       }
-      status('EasyShare: a fogadás időtúllépés miatt megszakadt.');
+      status('EasyShare: a fogadás időtúllépés miatt megszakadt. Részleges fájl megmaradhatott.');
       _changed();
     });
   }
 
-  void _clearIncoming() {
+  Future<void> _failIncoming(String id, String error) async {
+    try {
+      if (peer.open) {
+        await peer.sendData({'type': 'easy_error', 'id': id,
+          'error': 'A fogadás sikertelen; részletek a fogadó eszközön.'});
+      }
+    } catch (sendError) {
+      status('EasyShare: a hiba jelzése sikertelen: $sendError');
+    }
+    status('EasyShare-hiba: $error. A részleges fájl megmaradhatott.');
+    await _clearIncoming();
+    _changed();
+  }
+
+  Future<void> _clearIncoming() async {
     _timer?.cancel();
     incoming = null;
-    _buffer = null;
+    final destination = _destination;
+    _destination = null;
+    if (destination != null) {
+      try {
+        await documents.closeDestination(destination);
+        status('EasyShare: a részleges célfájl megmaradhatott.');
+      } catch (error) {
+        status('EasyShare: a részleges célfájl lezárása sikertelen: $error');
+      }
+    }
   }
 
   void close() {
     _closed = true;
     peer.removeListener(_peerChanged);
-    _clearIncoming();
+    unawaited(_clearIncoming());
     if (_response != null && !_response!.isCompleted) {
       _remoteError = 'A fájlátvitel megszakadt.';
       _response!.complete();

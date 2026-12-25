@@ -9,10 +9,16 @@ A közös szoba a hídon keresztül érhető el.
 
 Az EasyShare a kapcsolat kódjának jóváhagyása nélkül is felajánlható, de
 a fogadónak minden fájlt külön el kell fogadnia és ki kell választania a
-mentés helyét. Androidon a fogadási korlát 50 MiB, mert a mentési felület a
-fájlt memóriában tartja; küldéskor a korlát 10 GiB. Az Android-fájlválasztó
-a kiválasztott fájlt először gyorsítótárazhatja, így elegendő szabad hely
-szükséges. A Windows-partnertől külön engedéllyel billentyűküldés és
+mentés helyét. Az Android-küldés és -fogadás korlátja egyaránt 10 GiB.
+A rendszer dokumentumválasztója által biztosított adatfolyamot használja, a
+teljes fájlt nem tölti memóriába és az alkalmazás nem másolja azt előzetesen
+gyorsítótárba. A fájlszolgáltató saját korlátozásokat alkalmazhat; a fogadási
+célhelyen elegendő szabad hely szükséges. A küldő fájlszolgáltatónak a fájl
+méretét is meg kell adnia. Meglévő dokumentum kiválasztása a
+rendszer jóváhagyása után felülírhatja azt; megszakításkor részleges dokumentum
+maradhat. Az átvitel nem folytatható; nagy fájlnál tartsd az alkalmazást
+előtérben és a hálózatot aktívan. A WebRTC-alapú átvitel sebessége a hálózattól
+és a fájlszolgáltatótól függ. A Windows-partnertől külön engedéllyel billentyűküldés és
 képernyőkép kérhető; az Android eszköz nem fogad ilyen hozzáférést.
 
 Csak megbízható LAN-on használd: a híd HTTP/WebSocket kapcsolata és a közös
@@ -25,6 +31,11 @@ független csatornán összehasonlított kód ellenőrzése védi.
 ellenőrizve: LAN-hídfelfedezés, Windows-partnerrel kétirányú privát chat,
 kétirányú EasyShare és a Windows-műveletek protokollja szimulált billentyűvel
 és képernyőképpel, továbbá a közös szoba kétirányú üzenetei LAN-on.
+Az új, nagy fájlokat folyamatosan kezelő változatban Samsung SM-A256B /
+Android 16 eszközön 50 MiB feletti fájlok átvitele
+mindkét irányban sikerült a Windows-klienssel. A teljes 10 GiB-os átvitel
+még nincs ellenőrizve. Hálózati hiba után a hídkereső újranyitja a lezárt
+UDP-foglalatot és újrapróbálkozik; a kapcsolat helyreállása a hálózattól függ.
 Más készülékeken, a böngészős partnerrel és több egyidejű
 privát kapcsolattal még további próbák szükségesek. Az UDP-felfedezést egyes
 Wi-Fi-hálózatok blokkolhatják; ilyenkor használd a kézi címet. Az alkalmazás

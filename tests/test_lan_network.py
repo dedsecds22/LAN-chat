@@ -58,6 +58,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(found.wait(), 2)
             self.assertEqual(node.peers[foreign_id].host, "127.0.0.1")
             self.assertEqual(node.peers[foreign_id].port, 12345)
+            self.assertFalse(node.peers[foreign_id].fast_share)
         finally:
             sock.close()
             await node.close()
@@ -80,6 +81,8 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(second_found.wait(), 2)
                     self.assertEqual(second.peers[first.peer_id].port, first.port)
                     self.assertEqual(first.peers[second.peer_id].port, second.port)
+                    self.assertTrue(first.peers[second.peer_id].fast_share)
+                    self.assertTrue(second.peers[first.peer_id].fast_share)
                 finally:
                     await first.close()
                     await second.close()

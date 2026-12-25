@@ -21,9 +21,19 @@ interfaces are currently in Hungarian.
   automatic bridge discovery and a manual address.
 - EasyShare transfers files after the recipient accepts each offer. It does
   **not** require verification-code approval and does not authenticate the
-  sender. Receive limits: Windows 10 GiB, browser 100 MiB, Android 50 MiB.
-  Android can send up to 10 GiB; its file picker may first copy the file to
-  cache. Transfers cannot be resumed.
+  sender. Receive limits: Windows and Android 10 GiB, browser 100 MiB.
+  Android streams files using the system document picker without loading the
+  whole file into memory. Transfers cannot be resumed. A failed Android
+  download can leave a partial document; selecting an existing document may
+  overwrite it after the system's confirmation.
+- Updated Windows clients can also send files and complete folders directly
+  over TCP without a WebRTC connection. This faster transfer is **unencrypted
+  and unauthenticated**: use it only on a trusted LAN. The receiver approves
+  each offer and chooses a destination folder. Individual files are limited to
+  10 GiB; a folder may contain up to 100,000 entries and 1 TiB in total.
+  Empty folders are preserved; symbolic links and junctions are rejected.
+  Existing files or folders are never overwritten. On failure, partial files
+  may remain in the destination and transfers cannot be resumed.
 - Windows keyboard shortcuts and screenshots require a verified connection and
   separate permission from the receiving Windows user. Android and browser
   clients cannot expose their own screen or keyboard for remote control.
@@ -42,9 +52,11 @@ already includes them. To use the browser ZIP with a source checkout, extract it
 and run `python web\signaling.py --host 0.0.0.0 --static-dir <extracted-folder>`
 after installing `web\requirements.txt`.
 
-The Android client has been tested on a Samsung SM-T500 running Android 12
-against the Windows client. Android–browser interoperability, simultaneous
-Android peer sessions and other devices still need additional testing.
+The Android client has been tested with Windows on Samsung SM-T500 / Android 12
+and SM-A256B / Android 16. Files over 50 MiB were transferred in both
+directions on the latter; a full 10 GiB transfer has not yet been tested.
+Android–browser interoperability, simultaneous Android peer sessions and other
+devices still need additional testing.
 
 ## Quick start
 
@@ -58,6 +70,11 @@ Android peer sessions and other devices still need additional testing.
    verification codes over a separate trusted channel and approve on both
    devices. File offers require separate recipient acceptance even without a
    verification code. The shared room does not require peer approval.
+5. To send a file or folder quickly between updated Windows clients, select the
+   discovered Windows peer, then use **Gyors fájlküldés** or **Mappa küldése**.
+   The receiver accepts the offer and selects a destination folder. This uses
+   TCP 1234 and does not require the signaling bridge or verification code.
+   Older Windows clients do not support this transfer; update both ends.
 
 Windows clients discover each other using UDP 1235 and exchange traditional
 chat over TCP 1234. The room uses UDP 1238. Bridge discovery uses UDP

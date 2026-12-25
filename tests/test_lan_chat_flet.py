@@ -541,3 +541,41 @@ class FletTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(path.exists())
                 client.easyshare.reset()
                 self.assertFalse(path.exists())
+
+    async def test_fast_share_folder_picker_and_capability(self):
+        page = FakePage()
+        with patch.object(lan_chat_flet, "LanNode", FakeNode), \
+             patch.object(lan_chat_flet, "MultiWebRTCClient", FakeBridge):
+            await lan_chat_flet.main(page)
+            username, connect = page.controls[2].controls
+            username.value = "Teszt"
+            await connect.on_click(None)
+            peers = page.controls[4]
+            peers.value = "a"
+            await peers.on_change(None)
+            button = page.found["fast-folder"]
+            self.assertTrue(button.disabled)
+            node = FakeNode.last
+            node.peers["a"] = Peer("a", "Partner", "127.0.0.1", 1, 0, True)
+            await peers.on_change(None)
+            self.assertFalse(button.disabled)
+            share = node.on_fast_offer.__self__
+            with patch.object(page.overlay[3], "get_directory_path") as picker, \
+                    patch.object(share, "send") as send:
+                await button.on_click(None)
+                picker.assert_called_once()
+                await page.overlay[3].on_result(SimpleNamespace(path="folder"))
+                send.assert_awaited_once_with(node.peers["a"], "folder")
+            share.incoming = {"id": "request", "name": "folder", "folder": True, "size": 7}
+            share.incoming_peer = "Partner"
+            share.decision = asyncio.get_running_loop().create_future()
+            share.on_change()
+            accept = page.found["fast-accept"]
+            self.assertTrue(accept.visible)
+            self.assertIn("Partner", page.found["fast-info"].value)
+            with patch.object(page.overlay[4], "get_directory_path") as picker:
+                await accept.on_click(None)
+                picker.assert_called_once()
+                await page.overlay[4].on_result(SimpleNamespace(path="destination"))
+                self.assertEqual(share.decision.result(), "destination")
+            await page.on_disconnect(None)

@@ -6,6 +6,38 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_android/src/bridge_discovery.dart';
 
+class FakeDatagramSocket implements RawDatagramSocket {
+  final events = StreamController<RawSocketEvent>(sync: true);
+  int sends = 0;
+  bool blockFirstSend = false;
+
+  @override
+  int get port => 1236;
+
+  @override
+  set broadcastEnabled(bool value) {}
+
+  @override
+  int send(List<int> buffer, InternetAddress address, int port) {
+    sends++;
+    return blockFirstSend && sends == 1 ? 0 : buffer.length;
+  }
+
+  @override
+  StreamSubscription<RawSocketEvent> listen(
+    void Function(RawSocketEvent)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => events.stream.listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+
+  @override
+  void close() => unawaited(events.close());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   test('validates announcements and uses the sender address', () {
     final ip = InternetAddress('192.168.1.5');
@@ -97,5 +129,77 @@ void main() {
     expect(discovery.localPort, isNull);
     await discovery.start();
     await discovery.close();
+  });
+
+  test('reopens discovery after a socket error and a failed rebind', () async {
+    final first = FakeDatagramSocket();
+    final replacement = FakeDatagramSocket();
+    final reopened = Completer<void>();
+    final errors = <Object>[];
+    var attempts = 0;
+    final discovery = BridgeDiscovery(
+      interval: const Duration(milliseconds: 20),
+      onBridge: (_) {},
+      onError: errors.add,
+      bind: (_, __) async {
+        attempts++;
+        if (attempts == 1) return first;
+        if (attempts == 2) throw const SocketException('bind failed');
+        reopened.complete();
+        return replacement;
+      },
+    );
+    try {
+      await discovery.start();
+      first.events.addError(const SocketException('network changed'));
+      await reopened.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(attempts, 3);
+      expect(errors.map((error) => '$error'), containsAll([
+        contains('network changed'), contains('bind failed'),
+      ]));
+      expect(replacement.sends, greaterThan(0));
+    } finally {
+      await discovery.close();
+    }
+  });
+
+  test('closing discovery cancels a scheduled socket retry', () async {
+    final socket = FakeDatagramSocket();
+    var attempts = 0;
+    final discovery = BridgeDiscovery(
+      interval: const Duration(milliseconds: 20),
+      onBridge: (_) {},
+      onError: (_) {},
+      bind: (_, __) async {
+        attempts++;
+        return socket;
+      },
+    );
+    await discovery.start();
+    socket.events.addError(const SocketException('network changed'));
+    await discovery.close();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(attempts, 1);
+  });
+
+  test('retries a temporarily blocked broadcast without replacing the socket', () async {
+    final socket = FakeDatagramSocket()..blockFirstSend = true;
+    final errors = <Object>[];
+    final discovery = BridgeDiscovery(
+      interval: const Duration(milliseconds: 20),
+      onBridge: (_) {},
+      onError: errors.add,
+      bind: (_, __) async => socket,
+    );
+    try {
+      await discovery.start();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(socket.sends, greaterThan(1));
+      expect(errors, hasLength(1));
+      expect('$errors', contains('újrapróbálkozás'));
+    } finally {
+      await discovery.close();
+    }
   });
 }

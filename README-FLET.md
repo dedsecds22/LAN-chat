@@ -164,6 +164,20 @@ tesztadatokkal használd. A billentyűvezérlés teljes hatással lehet az aktí
 Windows-munkamenetre; kizárólag megbízható félnek engedélyezd, és az
 ellenőrzőkódot ténylegesen ellenőrizd. HTTP-n a letöltött webes kód is
 módosítható, ezért az engedélyezés megbízhatatlan hálózaton nem biztonságos.
+### Gyors Windows–Windows fájl- és mappaküldés
+
+Válaszd ki a felderített Windows-partnert, majd a **Gyors fájlküldés** vagy
+**Mappa küldése** gombot. Mindkét kliensnek támogatnia kell ezt a funkciót.
+A fogadó külön elfogadja a kérést, és célmappát választ; a fájl vagy a teljes
+mappa ott jön létre. Meglévő fájlok és mappák nem íródnak felül. Átviteli
+hiba után részleges fájlok maradhatnak, folytatás nincs. Egy fájl legfeljebb
+10 GiB, egy mappa összesen legfeljebb 1 TiB és 100 000 bejegyzés lehet;
+szimbolikus link és junction nem küldhető.
+
+A közvetlen TCP 1234-es átvitel **nem titkosított és nem hitelesített**, és
+nem kér ellenőrzőkódot; csak megbízható hálózaton használd. A korábbi WebRTC
+EasyShare továbbra is rendelkezésre áll más platformokhoz.
+
 Nincs közvetlen parancssori interfész. A külön [Android-kliens](android/README.md)
 kísérleti állapotú; részletek és tesztelési korlátok a saját leírásában.
 

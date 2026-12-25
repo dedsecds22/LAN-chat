@@ -235,6 +235,7 @@ class PeerSession extends ChangeNotifier {
     } else if (type is String && onExtra != null &&
         (type.startsWith('easy_') || (ready && type.startsWith('screenshot_')))) {
       await onExtra!(data);
+      if (type == 'easy_chunk' || type == 'easy_ack') return;
     } else {
       throw const FormatException('Nem engedélyezett üzenet');
     }
